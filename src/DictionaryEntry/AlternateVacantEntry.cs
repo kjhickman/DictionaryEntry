@@ -15,17 +15,23 @@ public readonly ref struct AlternateVacantEntry<TKey, TValue, TAlternateKey>
 {
     private readonly Dictionary<TKey, TValue> _dictionary;
     private readonly TAlternateKey _key;
-    private readonly ulong _hashAndVersion;
+    private readonly uint _hashCode;
+    private readonly int _version;
+    private readonly int _emptyBucketIndex;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal AlternateVacantEntry(
         Dictionary<TKey, TValue> dictionary,
         TAlternateKey key,
-        ulong hashAndVersion)
+        uint hashCode,
+        int version,
+        int emptyBucketIndex)
     {
         _dictionary = dictionary;
         _key = key;
-        _hashAndVersion = hashAndVersion;
+        _hashCode = hashCode;
+        _version = version;
+        _emptyBucketIndex = emptyBucketIndex;
     }
 
     /// <summary>
@@ -48,7 +54,13 @@ public readonly ref struct AlternateVacantEntry<TKey, TValue, TAlternateKey>
     {
         DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-        ref TValue slot = ref DictionaryAccess<TKey, TValue>.AddAlternateVacant(_dictionary, _key, _hashAndVersion, overwriteIfStale: true);
+        ref TValue slot = ref DictionaryAccess<TKey, TValue>.AddAlternateVacant(
+            _dictionary,
+            _key,
+            _hashCode,
+            _version,
+            _emptyBucketIndex,
+            overwriteIfStale: true);
         slot = value;
         return value;
     }

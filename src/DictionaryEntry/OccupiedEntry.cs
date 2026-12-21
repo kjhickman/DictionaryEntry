@@ -13,7 +13,8 @@ public readonly struct OccupiedEntry<TKey, TValue> where TKey : notnull
     internal readonly Dictionary<TKey, TValue> _dictionary;
     private readonly TKey _key;
     private readonly TValue _value;
-    private readonly ulong _location;
+    private readonly int _entryIndex;
+    private readonly int _prevOrBucket;
     private readonly ulong _stamp;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -21,12 +22,14 @@ public readonly struct OccupiedEntry<TKey, TValue> where TKey : notnull
         Dictionary<TKey, TValue> dictionary,
         TKey key,
         TValue value,
-        ulong location)
+        int entryIndex,
+        int prevOrBucket)
     {
         _dictionary = dictionary;
         _key = key;
         _value = value;
-        _location = location;
+        _entryIndex = entryIndex;
+        _prevOrBucket = prevOrBucket;
         _stamp = DictionaryAccess<TKey, TValue>.GetOccupiedStamp(dictionary);
     }
 
@@ -39,7 +42,8 @@ public readonly struct OccupiedEntry<TKey, TValue> where TKey : notnull
         _dictionary = dictionary;
         _key = key;
         _value = value;
-        _location = DictionaryAccess.UnknownLocation;
+        _entryIndex = DictionaryAccess.UnknownIndex;
+        _prevOrBucket = DictionaryAccess.UnknownIndex;
         _stamp = 0;
     }
 
@@ -86,9 +90,9 @@ public readonly struct OccupiedEntry<TKey, TValue> where TKey : notnull
     {
         DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-        if (DictionaryAccess<TKey, TValue>.GetOccupiedStamp(_dictionary) == _stamp && DictionaryAccess.HasKnownLocation(_location))
+        if (DictionaryAccess<TKey, TValue>.GetOccupiedStamp(_dictionary) == _stamp && _entryIndex >= 0)
         {
-            DictionaryAccess<TKey, TValue>.WriteOccupiedValue(_dictionary, _location, newValue);
+            DictionaryAccess<TKey, TValue>.WriteOccupiedValue(_dictionary, _entryIndex, newValue);
             return newValue;
         }
 
@@ -116,9 +120,9 @@ public readonly struct OccupiedEntry<TKey, TValue> where TKey : notnull
     {
         DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-        if (DictionaryAccess<TKey, TValue>.GetOccupiedStamp(_dictionary) == _stamp && DictionaryAccess.HasKnownLocation(_location))
+        if (DictionaryAccess<TKey, TValue>.GetOccupiedStamp(_dictionary) == _stamp && _entryIndex >= 0)
         {
-            return DictionaryAccess<TKey, TValue>.RemoveOccupied(_dictionary, _location, out _);
+            return DictionaryAccess<TKey, TValue>.RemoveOccupied(_dictionary, _entryIndex, _prevOrBucket, out _);
         }
 
         return RemoveFallback(_dictionary, _key);

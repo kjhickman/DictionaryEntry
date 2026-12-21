@@ -12,14 +12,23 @@ public readonly struct VacantEntry<TKey, TValue> where TKey : notnull
 {
     internal readonly Dictionary<TKey, TValue> _dictionary;
     private readonly TKey _key;
-    private readonly ulong _hashAndVersion;
+    private readonly uint _hashCode;
+    private readonly int _version;
+    private readonly int _emptyBucketIndex;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal VacantEntry(Dictionary<TKey, TValue> dictionary, TKey key, ulong hashAndVersion)
+    internal VacantEntry(
+        Dictionary<TKey, TValue> dictionary,
+        TKey key,
+        uint hashCode,
+        int version,
+        int emptyBucketIndex)
     {
         _dictionary = dictionary;
         _key = key;
-        _hashAndVersion = hashAndVersion;
+        _hashCode = hashCode;
+        _version = version;
+        _emptyBucketIndex = emptyBucketIndex;
     }
 
     /// <summary>
@@ -42,7 +51,13 @@ public readonly struct VacantEntry<TKey, TValue> where TKey : notnull
     {
         DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-        ref TValue slot = ref DictionaryAccess<TKey, TValue>.AddVacant(_dictionary, _key, _hashAndVersion, overwriteIfStale: true);
+        ref TValue slot = ref DictionaryAccess<TKey, TValue>.AddVacant(
+            _dictionary,
+            _key,
+            _hashCode,
+            _version,
+            _emptyBucketIndex,
+            overwriteIfStale: true);
         slot = value;
         return value;
     }

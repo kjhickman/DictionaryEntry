@@ -16,7 +16,8 @@ public readonly ref struct AlternateOccupiedEntry<TKey, TValue, TAlternateKey>
     private readonly Dictionary<TKey, TValue> _dictionary;
     private readonly TAlternateKey _key;
     private readonly TValue _value;
-    private readonly ulong _location;
+    private readonly int _entryIndex;
+    private readonly int _prevOrBucket;
     private readonly ulong _stamp;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -24,12 +25,14 @@ public readonly ref struct AlternateOccupiedEntry<TKey, TValue, TAlternateKey>
         Dictionary<TKey, TValue> dictionary,
         TAlternateKey key,
         TValue value,
-        ulong location)
+        int entryIndex,
+        int prevOrBucket)
     {
         _dictionary = dictionary;
         _key = key;
         _value = value;
-        _location = location;
+        _entryIndex = entryIndex;
+        _prevOrBucket = prevOrBucket;
         _stamp = DictionaryAccess<TKey, TValue>.GetOccupiedStamp(dictionary);
     }
 
@@ -42,7 +45,8 @@ public readonly ref struct AlternateOccupiedEntry<TKey, TValue, TAlternateKey>
         _dictionary = dictionary;
         _key = key;
         _value = value;
-        _location = DictionaryAccess.UnknownLocation;
+        _entryIndex = DictionaryAccess.UnknownIndex;
+        _prevOrBucket = DictionaryAccess.UnknownIndex;
         _stamp = 0;
     }
 
@@ -85,9 +89,9 @@ public readonly ref struct AlternateOccupiedEntry<TKey, TValue, TAlternateKey>
     {
         DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-        if (DictionaryAccess<TKey, TValue>.GetOccupiedStamp(_dictionary) == _stamp && DictionaryAccess.HasKnownLocation(_location))
+        if (DictionaryAccess<TKey, TValue>.GetOccupiedStamp(_dictionary) == _stamp && _entryIndex >= 0)
         {
-            DictionaryAccess<TKey, TValue>.WriteOccupiedValue(_dictionary, _location, newValue);
+            DictionaryAccess<TKey, TValue>.WriteOccupiedValue(_dictionary, _entryIndex, newValue);
             return newValue;
         }
 
@@ -130,9 +134,9 @@ public readonly ref struct AlternateOccupiedEntry<TKey, TValue, TAlternateKey>
     {
         DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-        if (DictionaryAccess<TKey, TValue>.GetOccupiedStamp(_dictionary) == _stamp && DictionaryAccess.HasKnownLocation(_location))
+        if (DictionaryAccess<TKey, TValue>.GetOccupiedStamp(_dictionary) == _stamp && _entryIndex >= 0)
         {
-            var value = DictionaryAccess<TKey, TValue>.RemoveOccupied(_dictionary, _location, out var actualKey);
+            var value = DictionaryAccess<TKey, TValue>.RemoveOccupied(_dictionary, _entryIndex, _prevOrBucket, out var actualKey);
             return (actualKey, value);
         }
 

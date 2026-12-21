@@ -5,11 +5,7 @@ namespace DictionaryEntry;
 
 internal static class DictionaryAccess
 {
-    /// <summary>
-    /// Sentinel location indicating that an occupied entry's slot index is not cached
-    /// (for example, after an in-place vacant-to-occupied transition on <see cref="Entry{TKey, TValue}"/>).
-    /// </summary>
-    internal const ulong UnknownLocation = ulong.MaxValue;
+    internal const int UnknownIndex = -1;
 
     /// <summary>
     /// Matches <c>Dictionary&lt;TKey, TValue&gt;.StartOfFreeList</c> (<c>-3</c>).
@@ -23,16 +19,8 @@ internal static class DictionaryAccess
     internal const uint HashCollisionThreshold = 100;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool HasKnownLocation(ulong location) => (int)location >= 0;
-}
-
-/// <summary>Carries the bucket slot located during a vacant lookup so insertion does not recompute it.</summary>
-internal ref struct BucketRef
-{
-    public ref int Value;
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public BucketRef(ref int value) => Value = ref value;
+    internal static uint FastMod(uint value, uint divisor, ulong multiplier) =>
+        (uint)(((((multiplier * value) >> 32) + 1) * divisor) >> 32);
 }
 
 internal static class StringSpanComparerCache
@@ -71,6 +59,12 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
 #pragma warning restore CS0649
     }
 
+    private static class FastMod64
+    {
+        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_fastModMultiplier")]
+        public static extern ref ulong GetFastModMultiplier(Dictionary<TKey, TValue> dictionary);
+    }
+
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_buckets")]
     public static extern ref int[]? GetBuckets(Dictionary<TKey, TValue> dictionary);
 
@@ -89,11 +83,18 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_version")]
     public static extern ref int GetVersion(Dictionary<TKey, TValue> dictionary);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetBucket")]
-    public static extern ref int GetBucket(Dictionary<TKey, TValue> dictionary, uint hashCode);
-
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "Resize")]
     public static extern void Resize(Dictionary<TKey, TValue> dictionary);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int ForceBclFallbackVersion(Dictionary<TKey, TValue> dictionary) =>
+        ~GetVersion(dictionary);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static uint GetBucketIndex(Dictionary<TKey, TValue> dictionary, int[] buckets, uint hashCode) =>
+        IntPtr.Size == 8
+            ? DictionaryAccess.FastMod(hashCode, (uint)buckets.Length, FastMod64.GetFastModMultiplier(dictionary))
+            : hashCode % (uint)buckets.Length;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static RawEntry[]? GetEntries(Dictionary<TKey, TValue> dictionary) =>
@@ -110,16 +111,18 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
         ((ulong)(uint)GetVersion(dictionary) << 32) | (uint)(GetCount(dictionary) - GetFreeCount(dictionary));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void WriteOccupiedValue(Dictionary<TKey, TValue> dictionary, ulong location, TValue newValue) =>
-        Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(GetEntries(dictionary)!), (nint)(uint)location).value = newValue;
+    public static void WriteOccupiedValue(Dictionary<TKey, TValue> dictionary, int entryIndex, TValue newValue) =>
+        Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(GetEntries(dictionary)!), (nint)(uint)entryIndex).value = newValue;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static TValue RemoveOccupied(Dictionary<TKey, TValue> dictionary, ulong location, out TKey actualKey)
+    public static TValue RemoveOccupied(
+        Dictionary<TKey, TValue> dictionary,
+        int entryIndex,
+        int prevOrBucket,
+        out TKey actualKey)
     {
-        int index = (int)location;
-        int prevOrBucket = (int)(location >> 32);
         ref RawEntry firstEntry = ref MemoryMarshal.GetArrayDataReference(GetEntries(dictionary)!);
-        ref RawEntry target = ref Unsafe.Add(ref firstEntry, (nint)(uint)index);
+        ref RawEntry target = ref Unsafe.Add(ref firstEntry, (nint)(uint)entryIndex);
 
         int next = target.next;
         actualKey = target.key;
@@ -129,11 +132,13 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
         {
             if (typeof(TKey).IsValueType)
             {
-                GetBucket(dictionary, target.hashCode) = next + 1;
+                int[] buckets = GetBuckets(dictionary)!;
+                uint bucketIndex = GetBucketIndex(dictionary, buckets, target.hashCode);
+                Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(buckets), (nint)bucketIndex) = next + 1;
             }
             else
             {
-                Unsafe.AddByteOffset(ref MemoryMarshal.GetArrayDataReference(GetBuckets(dictionary)!), (nint)(uint)~prevOrBucket) = next + 1;
+                Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(GetBuckets(dictionary)!), (nint)(uint)~prevOrBucket) = next + 1;
             }
         }
         else
@@ -153,7 +158,7 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
             target.value = default!;
         }
 
-        GetFreeList(dictionary) = index;
+        GetFreeList(dictionary) = entryIndex;
         GetFreeCount(dictionary)++;
         return value;
     }
@@ -162,29 +167,36 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
     public static ref TValue FindValue(
         Dictionary<TKey, TValue> dictionary,
         TKey key,
-        out ulong packedState,
-        out BucketRef bucketRef)
+        out int entryIndex,
+        out int prevOrBucket,
+        out uint outHashCode,
+        out int outVersion,
+        out int emptyBucketIndex)
     {
         if (key is null)
         {
             DictionaryThrowHelper.ThrowKeyNull();
         }
 
-        if (GetBuckets(dictionary) is null)
+        int[]? buckets = GetBuckets(dictionary);
+        if (buckets is null)
         {
-            // An impossible snapshot version forces AddVacant onto the BCL path, which initializes the dictionary.
-            packedState = (ulong)~(uint)GetVersion(dictionary) << 32;
-            bucketRef = default;
+            Unsafe.SkipInit(out entryIndex);
+            Unsafe.SkipInit(out prevOrBucket);
+            outHashCode = 0;
+            outVersion = ForceBclFallbackVersion(dictionary);
+            emptyBucketIndex = -1;
             return ref Unsafe.NullRef<TValue>();
         }
 
         uint hashCode;
+        uint bucketIndex;
         IEqualityComparer<TKey>? comparer = GetComparer(dictionary);
         if (typeof(TKey).IsValueType && comparer is null)
         {
             hashCode = (uint)EqualityComparer<TKey>.Default.GetHashCode(key);
-            ref int bucket = ref GetBucket(dictionary, hashCode);
-            int i = bucket - 1;
+            bucketIndex = GetBucketIndex(dictionary, buckets, hashCode);
+            int i = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(buckets), (nint)bucketIndex) - 1;
             RawEntry[] entries = GetEntries(dictionary)!;
             if ((uint)i < (uint)entries.Length)
             {
@@ -195,8 +207,11 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
                     ref RawEntry entry = ref entries[i];
                     if (entry.hashCode == hashCode && EqualityComparer<TKey>.Default.Equals(entry.key, key))
                     {
-                        packedState = ((ulong)(uint)last << 32) | (uint)i;
-                        bucketRef = default;
+                        entryIndex = i;
+                        prevOrBucket = last;
+                        Unsafe.SkipInit(out outHashCode);
+                        Unsafe.SkipInit(out outVersion);
+                        Unsafe.SkipInit(out emptyBucketIndex);
                         return ref entry.value;
                     }
 
@@ -209,38 +224,38 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
                     }
                 } while ((uint)i < (uint)entries.Length);
 
-                bucketRef = default;
+                emptyBucketIndex = -1;
             }
             else
             {
-                // Empty bucket: remember it so a vacant insertion can skip recomputing it.
-                // (Assigned only at exits so the ref is never live across the probe loop.)
-                bucketRef = new BucketRef(ref bucket);
+                emptyBucketIndex = (int)bucketIndex;
             }
         }
         else
         {
             hashCode = (uint)comparer!.GetHashCode(key);
-            ref int bucket = ref GetBucket(dictionary, hashCode);
-            int i = bucket - 1;
+            buckets = GetBuckets(dictionary)!;
+            bucketIndex = GetBucketIndex(dictionary, buckets, hashCode);
+            int i = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(buckets), (nint)bucketIndex) - 1;
             RawEntry[] entries = GetEntries(dictionary)!;
             if ((uint)i < (uint)entries.Length)
             {
-                int prevOrBucket = typeof(TKey).IsValueType
-                    ? -1
-                    : ~(int)Unsafe.ByteOffset(ref MemoryMarshal.GetArrayDataReference(GetBuckets(dictionary)!), ref bucket);
+                int prev = typeof(TKey).IsValueType ? -1 : ~(int)bucketIndex;
                 uint collisionCount = 0;
                 do
                 {
                     ref RawEntry entry = ref entries[i];
                     if (entry.hashCode == hashCode && comparer.Equals(entry.key, key))
                     {
-                        packedState = ((ulong)(uint)prevOrBucket << 32) | (uint)i;
-                        bucketRef = default;
+                        entryIndex = i;
+                        prevOrBucket = prev;
+                        Unsafe.SkipInit(out outHashCode);
+                        Unsafe.SkipInit(out outVersion);
+                        Unsafe.SkipInit(out emptyBucketIndex);
                         return ref entry.value;
                     }
 
-                    prevOrBucket = i;
+                    prev = i;
                     i = entry.next;
                     collisionCount++;
                     if (collisionCount > (uint)entries.Length)
@@ -251,21 +266,26 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
 
                 if (typeof(TKey) == typeof(string) && collisionCount > DictionaryAccess.HashCollisionThreshold)
                 {
-                    // Force AddVacant onto the BCL path so NonRandomizedStringEqualityComparer can upgrade to randomized hashing.
-                    packedState = ((ulong)~(uint)GetVersion(dictionary) << 32) | hashCode;
-                    bucketRef = default;
+                    Unsafe.SkipInit(out entryIndex);
+                    Unsafe.SkipInit(out prevOrBucket);
+                    outHashCode = hashCode;
+                    outVersion = ForceBclFallbackVersion(dictionary);
+                    emptyBucketIndex = -1;
                     return ref Unsafe.NullRef<TValue>();
                 }
 
-                bucketRef = default;
+                emptyBucketIndex = -1;
             }
             else
             {
-                bucketRef = new BucketRef(ref bucket);
+                emptyBucketIndex = (int)bucketIndex;
             }
         }
 
-        packedState = ((ulong)(uint)GetVersion(dictionary) << 32) | hashCode;
+        Unsafe.SkipInit(out entryIndex);
+        Unsafe.SkipInit(out prevOrBucket);
+        outHashCode = hashCode;
+        outVersion = GetVersion(dictionary);
         return ref Unsafe.NullRef<TValue>();
     }
 
@@ -273,40 +293,47 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
     public static ref TValue FindAlternateValue<TAlternateKey>(
         Dictionary<TKey, TValue> dictionary,
         TAlternateKey key,
-        out ulong packedState,
-        out BucketRef bucketRef)
+        out int entryIndex,
+        out int prevOrBucket,
+        out uint outHashCode,
+        out int outVersion,
+        out int emptyBucketIndex)
         where TAlternateKey : notnull, allows ref struct
     {
         if (GetBuckets(dictionary) is null)
         {
-            // An impossible snapshot version forces AddAlternateVacant onto the BCL path, which initializes the dictionary.
-            packedState = (ulong)~(uint)GetVersion(dictionary) << 32;
-            bucketRef = default;
+            Unsafe.SkipInit(out entryIndex);
+            Unsafe.SkipInit(out prevOrBucket);
+            outHashCode = 0;
+            outVersion = ForceBclFallbackVersion(dictionary);
+            emptyBucketIndex = -1;
             return ref Unsafe.NullRef<TValue>();
         }
 
         var comparer = Unsafe.As<IAlternateEqualityComparer<TAlternateKey, TKey>>(GetComparer(dictionary)!);
         uint hashCode = (uint)comparer.GetHashCode(key);
-        ref int bucket = ref GetBucket(dictionary, hashCode);
-        int i = bucket - 1;
+        int[] buckets = GetBuckets(dictionary)!;
+        uint bucketIndex = GetBucketIndex(dictionary, buckets, hashCode);
+        int i = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(buckets), (nint)bucketIndex) - 1;
         RawEntry[] entries = GetEntries(dictionary)!;
         if ((uint)i < (uint)entries.Length)
         {
-            int prevOrBucket = typeof(TKey).IsValueType
-                ? -1
-                : ~(int)Unsafe.ByteOffset(ref MemoryMarshal.GetArrayDataReference(GetBuckets(dictionary)!), ref bucket);
+            int prev = typeof(TKey).IsValueType ? -1 : ~(int)bucketIndex;
             uint collisionCount = 0;
             do
             {
                 ref RawEntry entry = ref entries[i];
                 if (entry.hashCode == hashCode && comparer.Equals(key, entry.key))
                 {
-                    packedState = ((ulong)(uint)prevOrBucket << 32) | (uint)i;
-                    bucketRef = default;
+                    entryIndex = i;
+                    prevOrBucket = prev;
+                    Unsafe.SkipInit(out outHashCode);
+                    Unsafe.SkipInit(out outVersion);
+                    Unsafe.SkipInit(out emptyBucketIndex);
                     return ref entry.value;
                 }
 
-                prevOrBucket = i;
+                prev = i;
                 i = entry.next;
                 collisionCount++;
                 if (collisionCount > (uint)entries.Length)
@@ -317,19 +344,25 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
 
             if (typeof(TKey) == typeof(string) && collisionCount > DictionaryAccess.HashCollisionThreshold)
             {
-                packedState = ((ulong)~(uint)GetVersion(dictionary) << 32) | hashCode;
-                bucketRef = default;
+                Unsafe.SkipInit(out entryIndex);
+                Unsafe.SkipInit(out prevOrBucket);
+                outHashCode = hashCode;
+                outVersion = ForceBclFallbackVersion(dictionary);
+                emptyBucketIndex = -1;
                 return ref Unsafe.NullRef<TValue>();
             }
 
-            bucketRef = default;
+            emptyBucketIndex = -1;
         }
         else
         {
-            bucketRef = new BucketRef(ref bucket);
+            emptyBucketIndex = (int)bucketIndex;
         }
 
-        packedState = ((ulong)(uint)GetVersion(dictionary) << 32) | hashCode;
+        Unsafe.SkipInit(out entryIndex);
+        Unsafe.SkipInit(out prevOrBucket);
+        outHashCode = hashCode;
+        outVersion = GetVersion(dictionary);
         return ref Unsafe.NullRef<TValue>();
     }
 
@@ -337,78 +370,41 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
     public static ref TValue AddVacant(
         Dictionary<TKey, TValue> dictionary,
         TKey key,
-        ulong hashAndVersion,
+        uint hashCode,
+        int snapshotVersion,
+        int emptyBucketIndex,
         bool overwriteIfStale = false)
     {
-        int snapshotVersion = (int)(hashAndVersion >> 32);
         if (GetVersion(dictionary) != snapshotVersion)
         {
             return ref AddStaleOrUninitialized(dictionary, key, overwriteIfStale);
         }
 
-        return ref InsertWithKnownHash(dictionary, key, (uint)hashAndVersion, snapshotVersion, ref Unsafe.NullRef<int>());
-    }
-
-    /// <summary>
-    /// Inserts using the empty bucket located by <see cref="FindValue"/> (or a null ref when the probed chain was non-empty).
-    /// An unchanged <c>_version</c> guarantees <c>_buckets</c> was not reallocated (initialize/resize/trim all increment it),
-    /// so the bucket is still valid.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static ref TValue AddVacant(
-        Dictionary<TKey, TValue> dictionary,
-        TKey key,
-        ulong hashAndVersion,
-        ref int bucket)
-    {
-        int snapshotVersion = (int)(hashAndVersion >> 32);
-        if (GetVersion(dictionary) != snapshotVersion)
-        {
-            return ref AddStaleOrUninitialized(dictionary, key, overwriteIfStale: false);
-        }
-
-        return ref InsertWithKnownHash(dictionary, key, (uint)hashAndVersion, snapshotVersion, ref bucket);
+        return ref InsertWithKnownHash(dictionary, key, hashCode, snapshotVersion, emptyBucketIndex);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ref TValue AddAlternateVacant<TAlternateKey>(
         Dictionary<TKey, TValue> dictionary,
         TAlternateKey key,
-        ulong hashAndVersion,
+        uint hashCode,
+        int snapshotVersion,
+        int emptyBucketIndex,
         bool overwriteIfStale = false)
         where TAlternateKey : notnull, allows ref struct
     {
-        int snapshotVersion = (int)(hashAndVersion >> 32);
         if (GetVersion(dictionary) != snapshotVersion)
         {
             return ref AddAlternateStaleOrUninitialized(dictionary, key, overwriteIfStale);
         }
 
         TKey actualKey = CreateAlternateKey(dictionary, key);
-        return ref InsertWithKnownHash(dictionary, actualKey, (uint)hashAndVersion, snapshotVersion, ref Unsafe.NullRef<int>());
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static ref TValue AddAlternateVacant<TAlternateKey>(
-        Dictionary<TKey, TValue> dictionary,
-        TAlternateKey key,
-        ulong hashAndVersion,
-        ref int bucket)
-        where TAlternateKey : notnull, allows ref struct
-    {
-        int snapshotVersion = (int)(hashAndVersion >> 32);
         if (GetVersion(dictionary) != snapshotVersion)
         {
-            return ref AddAlternateStaleOrUninitialized(dictionary, key, overwriteIfStale: false);
+            return ref AddStaleOrUninitialized(dictionary, actualKey, overwriteIfStale);
         }
 
-        TKey actualKey = CreateAlternateKey(dictionary, key);
-        if (GetVersion(dictionary) != snapshotVersion)
-        {
-            return ref AddStaleOrUninitialized(dictionary, actualKey, overwriteIfStale: false);
-        }
-
-        return ref InsertWithKnownHash(dictionary, actualKey, (uint)hashAndVersion, snapshotVersion, ref bucket);
+        return ref InsertWithKnownHash(dictionary, actualKey, hashCode, snapshotVersion, emptyBucketIndex);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -431,7 +427,7 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
         TKey key,
         uint hashCode,
         int snapshotVersion,
-        ref int knownBucket)
+        int emptyBucketIndex)
     {
         RawEntry[] entries = GetEntries(dictionary)!;
         int count = GetCount(dictionary);
@@ -439,13 +435,26 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
         // Fast path: no free-list entries and spare capacity (collision threshold was already verified during FindValue).
         if (GetFreeCount(dictionary) == 0 && (uint)count < (uint)entries.Length)
         {
-            ref int bucket = ref Unsafe.IsNullRef(ref knownBucket) ? ref GetBucket(dictionary, hashCode) : ref knownBucket;
+            int[] buckets = GetBuckets(dictionary)!;
+            int next;
+            if (emptyBucketIndex >= 0)
+            {
+                next = -1;
+                Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(buckets), (nint)(uint)emptyBucketIndex) = count + 1;
+            }
+            else
+            {
+                uint bucketIndex = GetBucketIndex(dictionary, buckets, hashCode);
+                ref int bucket = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(buckets), (nint)bucketIndex);
+                next = bucket - 1;
+                bucket = count + 1;
+            }
+
             GetCount(dictionary) = count + 1;
-            ref RawEntry entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(entries), (nint)(uint)count);
+            ref RawEntry entry = ref entries[count];
             entry.hashCode = hashCode;
-            entry.next = bucket - 1;
+            entry.next = next;
             entry.key = key;
-            bucket = count + 1;
             GetVersion(dictionary) = snapshotVersion + 1;
             return ref entry.value;
         }
@@ -481,7 +490,9 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
             GetCount(dictionary) = count + 1;
         }
 
-        ref int bucket = ref GetBucket(dictionary, hashCode);
+        int[] buckets = GetBuckets(dictionary)!;
+        uint bucketIndex = GetBucketIndex(dictionary, buckets, hashCode);
+        ref int bucket = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(buckets), (nint)bucketIndex);
         ref RawEntry entry = ref entries[index];
         entry.hashCode = hashCode;
         entry.next = bucket - 1;

@@ -91,6 +91,49 @@ public class HeldVacantEntryTests
 
     [Theory]
     [MemberData(nameof(Mutations))]
+    public void HeldVacantEntry_Insert_AfterExternalMutation_InsertsReachableEntry(Mutation mutation)
+    {
+        foreach (var capacity in new[] { 0, 32, 512 })
+        {
+            for (var t = 0; t < TargetCount; t++)
+            {
+                var target = $"target{t}";
+                var dict = CreateStringDictionary(capacity, populate: capacity > 0);
+                var vacant = dict.Entry(target).ToVacant();
+
+                Mutate(dict, mutation);
+                var inserted = vacant.Insert(123);
+
+                Assert.Equal(123, inserted);
+                AssertIntact(dict, target, 123);
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Mutations))]
+    public void HeldAlternateVacantEntry_Insert_AfterExternalMutation_InsertsReachableEntry(Mutation mutation)
+    {
+        foreach (var capacity in new[] { 0, 32, 512 })
+        {
+            for (var t = 0; t < TargetCount; t++)
+            {
+                var target = $"target{t}";
+                var dict = CreateStringDictionary(capacity, populate: capacity > 0);
+                var lookup = dict.GetAlternateLookup<ReadOnlySpan<char>>();
+                var vacant = lookup.Entry(target.AsSpan()).ToVacant();
+
+                Mutate(dict, mutation);
+                var inserted = vacant.Insert(123);
+
+                Assert.Equal(123, inserted);
+                AssertIntact(dict, target, 123);
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Mutations))]
     public void HeldValueTypeVacantEntry_InsertEntry_AfterExternalMutation_InsertsReachableEntry(Mutation mutation)
     {
         for (var target = 1000; target < 1000 + TargetCount; target++)

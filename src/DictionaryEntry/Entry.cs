@@ -21,19 +21,25 @@ public ref struct Entry<TKey, TValue> : Entry<TKey, TValue>.IUnionMembers
     private readonly Dictionary<TKey, TValue> _dictionary;
     private readonly TKey _key;
     private ref TValue _valueRef;
-    // Occupied: (prevOrBucket << 32) | entryIndex; Vacant: (version << 32) | hashCode; Transitioned: DictionaryAccess.UnknownLocation.
-    private ulong _packedState;
-    // Vacant only: the empty bucket found by the lookup (null if the probed chain was non-empty), reused on insertion.
-    private ref int _bucket;
+    private int _entryIndex;
+    private readonly int _prevOrBucket;
+    private readonly uint _hashCode;
+    private readonly int _version;
+    private readonly int _emptyBucketIndex;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal Entry(Dictionary<TKey, TValue> dictionary, TKey key)
     {
         _dictionary = dictionary;
         _key = key;
-        _valueRef = ref DictionaryAccess<TKey, TValue>.FindValue(dictionary, key, out ulong packedState, out BucketRef bucket);
-        _packedState = packedState;
-        _bucket = ref bucket.Value;
+        _valueRef = ref DictionaryAccess<TKey, TValue>.FindValue(
+            dictionary,
+            key,
+            out _entryIndex,
+            out _prevOrBucket,
+            out _hashCode,
+            out _version,
+            out _emptyBucketIndex);
     }
 
     /// <summary>
@@ -312,8 +318,8 @@ public ref struct Entry<TKey, TValue> : Entry<TKey, TValue>.IUnionMembers
 
         DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-        _valueRef = ref DictionaryAccess<TKey, TValue>.AddVacant(_dictionary, _key, _packedState, ref _bucket);
-        _packedState = DictionaryAccess.UnknownLocation;
+        _valueRef = ref DictionaryAccess<TKey, TValue>.AddVacant(_dictionary, _key, _hashCode, _version, _emptyBucketIndex);
+        _entryIndex = DictionaryAccess.UnknownIndex;
         return ref _valueRef;
     }
 
@@ -332,7 +338,7 @@ public ref struct Entry<TKey, TValue> : Entry<TKey, TValue>.IUnionMembers
         if (!Unsafe.IsNullRef(ref _valueRef))
         {
             _valueRef = value;
-            return new OccupiedEntry<TKey, TValue>(_dictionary, _key, value, _packedState);
+            return new OccupiedEntry<TKey, TValue>(_dictionary, _key, value, _entryIndex, _prevOrBucket);
         }
 
         DictionaryThrowHelper.ThrowIfDefault(_dictionary);
@@ -344,9 +350,9 @@ public ref struct Entry<TKey, TValue> : Entry<TKey, TValue>.IUnionMembers
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private ref TValue InsertVacant(TValue value)
     {
-        _valueRef = ref DictionaryAccess<TKey, TValue>.AddVacant(_dictionary, _key, _packedState, ref _bucket);
+        _valueRef = ref DictionaryAccess<TKey, TValue>.AddVacant(_dictionary, _key, _hashCode, _version, _emptyBucketIndex);
         _valueRef = value;
-        _packedState = DictionaryAccess.UnknownLocation;
+        _entryIndex = DictionaryAccess.UnknownIndex;
         return ref _valueRef;
     }
 
@@ -358,7 +364,7 @@ public ref struct Entry<TKey, TValue> : Entry<TKey, TValue>.IUnionMembers
     /// <exception cref="KeyNotFoundException">Thrown if the entry does not exist in the dictionary.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public readonly OccupiedEntry<TKey, TValue> ToOccupied() =>
-        new(_dictionary, _key, ValueRef, _packedState);
+        new(_dictionary, _key, ValueRef, _entryIndex, _prevOrBucket);
 
     /// <summary>
     /// Converts the entry to a vacant entry if it does not exist in the dictionary.
@@ -373,7 +379,7 @@ public ref struct Entry<TKey, TValue> : Entry<TKey, TValue>.IUnionMembers
             DictionaryThrowHelper.ThrowOccupiedOrDefault(_dictionary, _key);
         }
 
-        return new VacantEntry<TKey, TValue>(_dictionary, _key, _packedState);
+        return new VacantEntry<TKey, TValue>(_dictionary, _key, _hashCode, _version, _emptyBucketIndex);
     }
 
     /// <summary>
@@ -388,13 +394,13 @@ public ref struct Entry<TKey, TValue> : Entry<TKey, TValue>.IUnionMembers
     {
         if (!Unsafe.IsNullRef(ref _valueRef))
         {
-            occupiedAction(new OccupiedEntry<TKey, TValue>(_dictionary, _key, _valueRef, _packedState));
+            occupiedAction(new OccupiedEntry<TKey, TValue>(_dictionary, _key, _valueRef, _entryIndex, _prevOrBucket));
         }
         else
         {
             DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-            vacantAction(new VacantEntry<TKey, TValue>(_dictionary, _key, _packedState));
+            vacantAction(new VacantEntry<TKey, TValue>(_dictionary, _key, _hashCode, _version, _emptyBucketIndex));
         }
     }
 
@@ -416,13 +422,13 @@ public ref struct Entry<TKey, TValue> : Entry<TKey, TValue>.IUnionMembers
     {
         if (!Unsafe.IsNullRef(ref _valueRef))
         {
-            occupiedAction(new OccupiedEntry<TKey, TValue>(_dictionary, _key, _valueRef, _packedState), state);
+            occupiedAction(new OccupiedEntry<TKey, TValue>(_dictionary, _key, _valueRef, _entryIndex, _prevOrBucket), state);
         }
         else
         {
             DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-            vacantAction(new VacantEntry<TKey, TValue>(_dictionary, _key, _packedState), state);
+            vacantAction(new VacantEntry<TKey, TValue>(_dictionary, _key, _hashCode, _version, _emptyBucketIndex), state);
         }
     }
 
@@ -440,12 +446,12 @@ public ref struct Entry<TKey, TValue> : Entry<TKey, TValue>.IUnionMembers
     {
         if (!Unsafe.IsNullRef(ref _valueRef))
         {
-            return occupiedFunc(new OccupiedEntry<TKey, TValue>(_dictionary, _key, _valueRef, _packedState));
+            return occupiedFunc(new OccupiedEntry<TKey, TValue>(_dictionary, _key, _valueRef, _entryIndex, _prevOrBucket));
         }
 
         DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-        return vacantFunc(new VacantEntry<TKey, TValue>(_dictionary, _key, _packedState));
+        return vacantFunc(new VacantEntry<TKey, TValue>(_dictionary, _key, _hashCode, _version, _emptyBucketIndex));
     }
 
     /// <summary>
@@ -468,12 +474,12 @@ public ref struct Entry<TKey, TValue> : Entry<TKey, TValue>.IUnionMembers
     {
         if (!Unsafe.IsNullRef(ref _valueRef))
         {
-            return occupiedFunc(new OccupiedEntry<TKey, TValue>(_dictionary, _key, _valueRef, _packedState), state);
+            return occupiedFunc(new OccupiedEntry<TKey, TValue>(_dictionary, _key, _valueRef, _entryIndex, _prevOrBucket), state);
         }
 
         DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-        return vacantFunc(new VacantEntry<TKey, TValue>(_dictionary, _key, _packedState), state);
+        return vacantFunc(new VacantEntry<TKey, TValue>(_dictionary, _key, _hashCode, _version, _emptyBucketIndex), state);
     }
 
     /// <summary>
@@ -486,7 +492,7 @@ public ref struct Entry<TKey, TValue> : Entry<TKey, TValue>.IUnionMembers
     {
         if (!Unsafe.IsNullRef(ref _valueRef))
         {
-            occupied = new OccupiedEntry<TKey, TValue>(_dictionary, _key, _valueRef, _packedState);
+            occupied = new OccupiedEntry<TKey, TValue>(_dictionary, _key, _valueRef, _entryIndex, _prevOrBucket);
             return true;
         }
 
@@ -504,7 +510,7 @@ public ref struct Entry<TKey, TValue> : Entry<TKey, TValue>.IUnionMembers
     {
         if (Unsafe.IsNullRef(ref _valueRef) && _dictionary is not null)
         {
-            vacant = new VacantEntry<TKey, TValue>(_dictionary, _key, _packedState);
+            vacant = new VacantEntry<TKey, TValue>(_dictionary, _key, _hashCode, _version, _emptyBucketIndex);
             return true;
         }
 
