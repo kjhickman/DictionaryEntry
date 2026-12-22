@@ -15,23 +15,20 @@ public readonly ref struct AlternateVacantEntry<TKey, TValue, TAlternateKey>
 {
     private readonly Dictionary<TKey, TValue> _dictionary;
     private readonly TAlternateKey _key;
-    private readonly uint _hashCode;
-    private readonly int _version;
-    private readonly int _emptyBucketIndex;
+    // Packed so each field fills an 8-byte slot. With two 4-byte fields in one slot, the JIT copies this struct through
+    // a temporary each time Match passes it by value, which can double the cost of the vacant path.
+    private readonly ulong _hashAndVersion;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal AlternateVacantEntry(
         Dictionary<TKey, TValue> dictionary,
         TAlternateKey key,
         uint hashCode,
-        int version,
-        int emptyBucketIndex)
+        int version)
     {
         _dictionary = dictionary;
         _key = key;
-        _hashCode = hashCode;
-        _version = version;
-        _emptyBucketIndex = emptyBucketIndex;
+        _hashAndVersion = ((ulong)(uint)version << 32) | hashCode;
     }
 
     /// <summary>
@@ -57,9 +54,9 @@ public readonly ref struct AlternateVacantEntry<TKey, TValue, TAlternateKey>
         ref TValue slot = ref DictionaryAccess<TKey, TValue>.AddAlternateVacant(
             _dictionary,
             _key,
-            _hashCode,
-            _version,
-            _emptyBucketIndex,
+            (uint)_hashAndVersion,
+            (int)(_hashAndVersion >> 32),
+            DictionaryAccess.UnknownIndex,
             overwriteIfStale: true);
         slot = value;
         return value;

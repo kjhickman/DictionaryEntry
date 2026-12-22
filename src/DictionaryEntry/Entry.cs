@@ -379,7 +379,7 @@ public ref struct Entry<TKey, TValue> : Entry<TKey, TValue>.IUnionMembers
             DictionaryThrowHelper.ThrowOccupiedOrDefault(_dictionary, _key);
         }
 
-        return new VacantEntry<TKey, TValue>(_dictionary, _key, _hashCode, _version, _emptyBucketIndex);
+        return new VacantEntry<TKey, TValue>(_dictionary, _key, _hashCode, _version);
     }
 
     /// <summary>
@@ -400,7 +400,7 @@ public ref struct Entry<TKey, TValue> : Entry<TKey, TValue>.IUnionMembers
         {
             DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-            vacantAction(new VacantEntry<TKey, TValue>(_dictionary, _key, _hashCode, _version, _emptyBucketIndex));
+            vacantAction(new VacantEntry<TKey, TValue>(_dictionary, _key, _hashCode, _version));
         }
     }
 
@@ -428,7 +428,7 @@ public ref struct Entry<TKey, TValue> : Entry<TKey, TValue>.IUnionMembers
         {
             DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-            vacantAction(new VacantEntry<TKey, TValue>(_dictionary, _key, _hashCode, _version, _emptyBucketIndex), state);
+            vacantAction(new VacantEntry<TKey, TValue>(_dictionary, _key, _hashCode, _version), state);
         }
     }
 
@@ -451,7 +451,7 @@ public ref struct Entry<TKey, TValue> : Entry<TKey, TValue>.IUnionMembers
 
         DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-        return vacantFunc(new VacantEntry<TKey, TValue>(_dictionary, _key, _hashCode, _version, _emptyBucketIndex));
+        return vacantFunc(new VacantEntry<TKey, TValue>(_dictionary, _key, _hashCode, _version));
     }
 
     /// <summary>
@@ -479,7 +479,7 @@ public ref struct Entry<TKey, TValue> : Entry<TKey, TValue>.IUnionMembers
 
         DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-        return vacantFunc(new VacantEntry<TKey, TValue>(_dictionary, _key, _hashCode, _version, _emptyBucketIndex), state);
+        return vacantFunc(new VacantEntry<TKey, TValue>(_dictionary, _key, _hashCode, _version), state);
     }
 
     /// <summary>
@@ -510,7 +510,7 @@ public ref struct Entry<TKey, TValue> : Entry<TKey, TValue>.IUnionMembers
     {
         if (Unsafe.IsNullRef(ref _valueRef) && _dictionary is not null)
         {
-            vacant = new VacantEntry<TKey, TValue>(_dictionary, _key, _hashCode, _version, _emptyBucketIndex);
+            vacant = new VacantEntry<TKey, TValue>(_dictionary, _key, _hashCode, _version);
             return true;
         }
 

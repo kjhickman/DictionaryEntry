@@ -381,7 +381,7 @@ public ref struct AlternateEntry<TKey, TValue, TAlternateKey>
             DictionaryThrowHelper.ThrowAlternateOccupiedOrDefault<TKey, TValue, TAlternateKey>(_dictionary, _key);
         }
 
-        return new AlternateVacantEntry<TKey, TValue, TAlternateKey>(_dictionary, _key, _hashCode, _version, _emptyBucketIndex);
+        return new AlternateVacantEntry<TKey, TValue, TAlternateKey>(_dictionary, _key, _hashCode, _version);
     }
 
     /// <summary>
@@ -403,7 +403,7 @@ public ref struct AlternateEntry<TKey, TValue, TAlternateKey>
         {
             DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-            vacantAction(new AlternateVacantEntry<TKey, TValue, TAlternateKey>(_dictionary, _key, _hashCode, _version, _emptyBucketIndex));
+            vacantAction(new AlternateVacantEntry<TKey, TValue, TAlternateKey>(_dictionary, _key, _hashCode, _version));
         }
     }
 
@@ -431,7 +431,7 @@ public ref struct AlternateEntry<TKey, TValue, TAlternateKey>
         {
             DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-            vacantAction(new AlternateVacantEntry<TKey, TValue, TAlternateKey>(_dictionary, _key, _hashCode, _version, _emptyBucketIndex), state);
+            vacantAction(new AlternateVacantEntry<TKey, TValue, TAlternateKey>(_dictionary, _key, _hashCode, _version), state);
         }
     }
 
@@ -455,7 +455,7 @@ public ref struct AlternateEntry<TKey, TValue, TAlternateKey>
 
         DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-        return vacantFunc(new AlternateVacantEntry<TKey, TValue, TAlternateKey>(_dictionary, _key, _hashCode, _version, _emptyBucketIndex));
+        return vacantFunc(new AlternateVacantEntry<TKey, TValue, TAlternateKey>(_dictionary, _key, _hashCode, _version));
     }
 
     /// <summary>
@@ -483,7 +483,7 @@ public ref struct AlternateEntry<TKey, TValue, TAlternateKey>
 
         DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-        return vacantFunc(new AlternateVacantEntry<TKey, TValue, TAlternateKey>(_dictionary, _key, _hashCode, _version, _emptyBucketIndex), state);
+        return vacantFunc(new AlternateVacantEntry<TKey, TValue, TAlternateKey>(_dictionary, _key, _hashCode, _version), state);
     }
 
     /// <summary>
@@ -514,7 +514,7 @@ public ref struct AlternateEntry<TKey, TValue, TAlternateKey>
     {
         if (Unsafe.IsNullRef(ref _valueRef) && _dictionary is not null)
         {
-            vacant = new AlternateVacantEntry<TKey, TValue, TAlternateKey>(_dictionary, _key, _hashCode, _version, _emptyBucketIndex);
+            vacant = new AlternateVacantEntry<TKey, TValue, TAlternateKey>(_dictionary, _key, _hashCode, _version);
             return true;
         }
 

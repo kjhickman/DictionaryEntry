@@ -163,6 +163,8 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
         return value;
     }
 
+    // Unused outs are set to 0 because Unsafe.SkipInit keeps the caller's zero-init live across the lookup,
+    // which the JIT spills to the stack on every call.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ref TValue FindValue(
         Dictionary<TKey, TValue> dictionary,
@@ -181,8 +183,8 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
         int[]? buckets = GetBuckets(dictionary);
         if (buckets is null)
         {
-            Unsafe.SkipInit(out entryIndex);
-            Unsafe.SkipInit(out prevOrBucket);
+            entryIndex = 0;
+            prevOrBucket = 0;
             outHashCode = 0;
             outVersion = ForceBclFallbackVersion(dictionary);
             emptyBucketIndex = -1;
@@ -209,9 +211,9 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
                     {
                         entryIndex = i;
                         prevOrBucket = last;
-                        Unsafe.SkipInit(out outHashCode);
-                        Unsafe.SkipInit(out outVersion);
-                        Unsafe.SkipInit(out emptyBucketIndex);
+                        outHashCode = 0;
+                        outVersion = 0;
+                        emptyBucketIndex = 0;
                         return ref entry.value;
                     }
 
@@ -249,9 +251,9 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
                     {
                         entryIndex = i;
                         prevOrBucket = prev;
-                        Unsafe.SkipInit(out outHashCode);
-                        Unsafe.SkipInit(out outVersion);
-                        Unsafe.SkipInit(out emptyBucketIndex);
+                        outHashCode = 0;
+                        outVersion = 0;
+                        emptyBucketIndex = 0;
                         return ref entry.value;
                     }
 
@@ -266,8 +268,8 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
 
                 if (typeof(TKey) == typeof(string) && collisionCount > DictionaryAccess.HashCollisionThreshold)
                 {
-                    Unsafe.SkipInit(out entryIndex);
-                    Unsafe.SkipInit(out prevOrBucket);
+                    entryIndex = 0;
+                    prevOrBucket = 0;
                     outHashCode = hashCode;
                     outVersion = ForceBclFallbackVersion(dictionary);
                     emptyBucketIndex = -1;
@@ -282,8 +284,8 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
             }
         }
 
-        Unsafe.SkipInit(out entryIndex);
-        Unsafe.SkipInit(out prevOrBucket);
+        entryIndex = 0;
+        prevOrBucket = 0;
         outHashCode = hashCode;
         outVersion = GetVersion(dictionary);
         return ref Unsafe.NullRef<TValue>();
@@ -302,8 +304,8 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
     {
         if (GetBuckets(dictionary) is null)
         {
-            Unsafe.SkipInit(out entryIndex);
-            Unsafe.SkipInit(out prevOrBucket);
+            entryIndex = 0;
+            prevOrBucket = 0;
             outHashCode = 0;
             outVersion = ForceBclFallbackVersion(dictionary);
             emptyBucketIndex = -1;
@@ -327,9 +329,9 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
                 {
                     entryIndex = i;
                     prevOrBucket = prev;
-                    Unsafe.SkipInit(out outHashCode);
-                    Unsafe.SkipInit(out outVersion);
-                    Unsafe.SkipInit(out emptyBucketIndex);
+                    outHashCode = 0;
+                    outVersion = 0;
+                    emptyBucketIndex = 0;
                     return ref entry.value;
                 }
 
@@ -344,8 +346,8 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
 
             if (typeof(TKey) == typeof(string) && collisionCount > DictionaryAccess.HashCollisionThreshold)
             {
-                Unsafe.SkipInit(out entryIndex);
-                Unsafe.SkipInit(out prevOrBucket);
+                entryIndex = 0;
+                prevOrBucket = 0;
                 outHashCode = hashCode;
                 outVersion = ForceBclFallbackVersion(dictionary);
                 emptyBucketIndex = -1;
@@ -359,8 +361,8 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
             emptyBucketIndex = (int)bucketIndex;
         }
 
-        Unsafe.SkipInit(out entryIndex);
-        Unsafe.SkipInit(out prevOrBucket);
+        entryIndex = 0;
+        prevOrBucket = 0;
         outHashCode = hashCode;
         outVersion = GetVersion(dictionary);
         return ref Unsafe.NullRef<TValue>();
