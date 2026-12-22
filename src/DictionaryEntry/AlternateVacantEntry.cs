@@ -51,14 +51,14 @@ public readonly ref struct AlternateVacantEntry<TKey, TValue, TAlternateKey>
     {
         DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-        ref TValue slot = ref DictionaryAccess<TKey, TValue>.AddAlternateVacant(
+        DictionaryAccess<TKey, TValue>.AddAlternateVacantValue(
             _dictionary,
             _key,
+            value,
             (uint)_hashAndVersion,
             (int)(_hashAndVersion >> 32),
             DictionaryAccess.UnknownIndex,
             overwriteIfStale: true);
-        slot = value;
         return value;
     }
 
