@@ -130,27 +130,27 @@ headers.Entry(name).OrDefault()++;
 
 ## Benchmarks
 
-Benchmarked on November 17, 2026, at source revision `af9e3b9` with BenchmarkDotNet v0.15.8 on `.NET 11.0.0` (Linux NixOS 26.11, Intel Core i9-14900KF, x64 RyuJIT). Comparing idiomatic hand-written `TryGetValue` + indexer code against `DictionaryEntry`:
+Benchmarked on December 22, 2026, at source revision `9962454` (v0.4.3) with BenchmarkDotNet v0.15.8 on `.NET 11.0.0` (Linux NixOS 27.05, Intel Core i9-14900KF, x64 RyuJIT). Comparing idiomatic hand-written `TryGetValue` + indexer code against `DictionaryEntry`:
 
 | Scenario | Key / Value | Hand-Written | `DictionaryEntry` | vs. Hand-Written | Allocated |
 |---|---|---:|---:|---:|---:|
-| **Get-or-Add (Hit)** | `int, int` | `1.244 ns` | `1.360 ns` | ~9% slower | `0 B` |
-| **Get-or-Add (Miss)** | `int, int` | `3.473 ns` | **`2.700 ns`** | **1.29x faster** | `0 B` |
-| **Get-or-Default (Hit)** | `string, int` | `2.968 ns` | `3.254 ns` | ~10% slower | `0 B` |
-| **Get-or-Default (Miss)** | `string, string?` | `7.203 ns` | **`4.875 ns`** | **1.48x faster** | `0 B` |
-| **Stateful Factory (Miss)** | `string, int` | `8.095 ns` | **`6.664 ns`** | **1.21x faster** | `0 B` |
-| **Update Existing via `ValueRef` (Hit)** | `string, int` | `5.899 ns` | **`2.966 ns`** | **1.99x faster** | `0 B` |
-| **Increment Counter via `AndModify` (Hit)** | `string, int` | `5.904 ns` | **`3.674 ns`** | **1.61x faster** | `0 B` |
-| **Increment Counter via `AndModify` (Miss)** | `string, int` | `7.694 ns` | **`5.834 ns`** | **1.32x faster** | `0 B` |
-| **Union `switch` Upsert (Hit)** | `string, int` | `6.654 ns` | **`3.558 ns`** | **1.87x faster** | `0 B` |
-| **Union `switch` Upsert (Miss)** | `string, int` | `7.556 ns` | **`6.217 ns`** | **1.22x faster** | `0 B` |
-| **Direct Span Lookup (Hit)** | `ReadOnlySpan<char>` | `19.914 ns` (`ToString`) | **`6.567 ns`** | **3.03x faster** | **`0 B`** vs `53 B` |
+| **Get-or-Add (Hit)** | `int, int` | `1.205 ns` | **`1.128 ns`** | **1.07x faster** | `0 B` |
+| **Get-or-Add (Miss)** | `int, int` | `3.362 ns` | **`2.009 ns`** | **1.67x faster** | `0 B` |
+| **Get-or-Default (Hit)** | `string, int` | `3.041 ns` | **`2.588 ns`** | **1.18x faster** | `0 B` |
+| **Get-or-Default (Miss)** | `string, string?` | `8.099 ns` | **`3.866 ns`** | **2.09x faster** | `0 B` |
+| **Stateful Factory (Miss)** | `string, int` | `7.924 ns` | **`5.887 ns`** | **1.35x faster** | `0 B` |
+| **Update Existing via `ValueRef` (Hit)** | `string, int` | `5.385 ns` | **`2.845 ns`** | **1.89x faster** | `0 B` |
+| **Increment Counter via `AndModify` (Hit)** | `string, int` | `6.492 ns` | **`3.298 ns`** | **1.97x faster** | `0 B` |
+| **Increment Counter via `AndModify` (Miss)** | `string, int` | `7.399 ns` | **`4.334 ns`** | **1.71x faster** | `0 B` |
+| **Union `switch` Upsert (Hit)** | `string, int` | `6.346 ns` | **`2.969 ns`** | **2.14x faster** | `0 B` |
+| **Union `switch` Upsert (Miss)** | `string, int` | `7.388 ns` | **`4.379 ns`** | **1.69x faster** | `0 B` |
+| **Direct Span Lookup (Hit)** | `ReadOnlySpan<char>` | `22.207 ns` (`ToString`) | **`5.427 ns`** | **4.09x faster** | **`0 B`** vs `53 B` |
 
 Results depend on the workload and machine; the full suite also includes scenarios where built-in dictionary operations are faster.
 
 Why is `DictionaryEntry` faster on misses and mutations?
-- **Single key hash & bucket probe:** `TryGetValue` followed by `dict[key] = value` hashes the key and walks the bucket chain twice. `Entry` caches the slot reference on hits and the computed hash code on misses.
-- **O(1) `OccupiedEntry.Insert`:** `OccupiedEntry` records the entry's byte offset and a structural version stamp, writing updated values directly to the slot without re-probing.
+- **Single key hash & bucket probe:** `TryGetValue` followed by `dict[key] = value` hashes the key and walks the bucket chain twice. `Entry` caches the slot reference on hits. On misses it caches the computed hash code, plus the bucket index when that bucket is empty.
+- **O(1) `OccupiedEntry.Insert`:** `OccupiedEntry` records the entry's index and a structural version stamp, writing updated values directly to the slot without re-probing.
 - **Zero-boxing structs:** `Entry<TKey, TValue>` is a stack-only `ref struct` implementing C# 15's non-boxing `TryGetValue` union pattern rather than `object`-backed storage.
 
 For the full benchmark suite and instructions to run them locally, see [**src/DictionaryEntry.Benchmarks/README.md**](https://github.com/kjhickman/DictionaryEntry/blob/main/src/DictionaryEntry.Benchmarks/README.md).
