@@ -48,14 +48,14 @@ public readonly struct VacantEntry<TKey, TValue> where TKey : notnull
     {
         DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-        ref TValue slot = ref DictionaryAccess<TKey, TValue>.AddVacant(
+        DictionaryAccess<TKey, TValue>.AddVacantValue(
             _dictionary,
             _key,
+            value,
             (uint)_hashAndVersion,
             (int)(_hashAndVersion >> 32),
             DictionaryAccess.UnknownIndex,
             overwriteIfStale: true);
-        slot = value;
         return value;
     }
 

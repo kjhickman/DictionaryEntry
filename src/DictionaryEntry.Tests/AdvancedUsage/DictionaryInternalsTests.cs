@@ -276,6 +276,152 @@ public class DictionaryInternalsTests
         Assert.Empty(dict);
     }
 
+    [Fact]
+    public void OrdinalFastPath_MatchesBclHashAndLookupAcrossLengthsUnicodeEmbeddedNulAndSlicedSpans()
+    {
+        var defaultDict = new Dictionary<string, int>(capacity: 64);
+        var ordinalDict = new Dictionary<string, int>(capacity: 64, StringComparer.Ordinal);
+        var ordinalLookup = ordinalDict.GetAlternateLookup<ReadOnlySpan<char>>();
+
+        var keys = new List<string>
+        {
+            "",
+            "a",
+            "ab",
+            "abc",
+            "abcd",
+            "abcde",
+            "abcdef",
+            "abcdefg",
+            "abcdefgh",
+            "a\0b",
+            "ab\0cd",
+            "\0",
+            "αβγδεζηθικλμ",
+            "emoji_🚀_key_with_surrogates",
+        };
+
+        var rng = new Random(42);
+        for (var len = 0; len <= 64; len++)
+        {
+            var chars = new char[len];
+            for (var j = 0; j < len; j++)
+            {
+                chars[j] = (j % 7 == 0) ? (char)rng.Next(0x0370, 0x0400) : (char)rng.Next(32, 127);
+            }
+
+            keys.Add(new string(chars));
+        }
+
+        // Insert half via Entry/AlternateEntry and half via BCL Add, then cross-verify every key
+        // with both freshly-allocated string copies and non-null-terminated sliced spans.
+        for (var i = 0; i < keys.Count; i++)
+        {
+            var key = keys[i];
+            if ((i & 1) == 0)
+            {
+                defaultDict.Entry(key).OrInsert(i);
+                var padded = $"Z{key}W";
+                ordinalLookup.Entry(padded.AsSpan(1, key.Length)).OrInsert(i);
+            }
+            else
+            {
+                defaultDict.TryAdd(key, i);
+                ordinalDict.TryAdd(key, i);
+            }
+        }
+
+        for (var i = 0; i < keys.Count; i++)
+        {
+            var expected = defaultDict[keys[i]];
+            Assert.Equal(expected, ordinalDict[keys[i]]);
+
+            var freshKey = new string(keys[i].AsSpan());
+            Assert.True(defaultDict.Entry(freshKey).IsOccupied);
+            Assert.Equal(expected, defaultDict.Entry(freshKey).ValueRef);
+            Assert.True(ordinalDict.Entry(freshKey).IsOccupied);
+            Assert.Equal(expected, ordinalDict.Entry(freshKey).ValueRef);
+
+            var padded = $"X{keys[i]}Y";
+            var span = padded.AsSpan(1, keys[i].Length);
+            Assert.True(defaultDict.Entry(span).IsOccupied);
+            Assert.Equal(expected, defaultDict.Entry(span).ValueRef);
+            Assert.True(ordinalLookup.Entry(span).IsOccupied);
+            Assert.Equal(expected, ordinalLookup.Entry(span).ValueRef);
+            Assert.True(ordinalDict.Entry(span).IsOccupied);
+            Assert.Equal(expected, ordinalDict.Entry(span).ValueRef);
+        }
+    }
+
+    [Fact]
+    public void OrdinalStringAndSpan_MultiEntryBucketChains_HandleFreshStringsAndRemovalCorrectly()
+    {
+        // High load factor forces many multi-entry hash bucket chains to exercise FindStringOrdinalChain
+        // and FindStringSpanOrdinalChain for both hits, misses, and removals.
+        var dict = new Dictionary<string, int>(capacity: 11, StringComparer.Ordinal);
+        var lookup = dict.GetAlternateLookup<ReadOnlySpan<char>>();
+
+        const int count = 200;
+        for (var i = 0; i < count; i++)
+        {
+            dict[$"chain_key_{i}"] = i * 7;
+        }
+
+        for (var i = 0; i < count; i++)
+        {
+            var fresh = new string($"chain_key_{i}".AsSpan());
+            Assert.Equal(i * 7, dict.Entry(fresh).OrInsert(-1));
+            Assert.Equal(i * 7, lookup.Entry($"[{fresh}]".AsSpan(1, fresh.Length)).OrInsert(-1));
+        }
+
+        // Remove every 3rd key via fresh string and every 5th via span to verify predecessor tracking on chains
+        for (var i = 0; i < count; i++)
+        {
+            var key = $"chain_key_{i}";
+            if (i % 3 == 0)
+            {
+                var fresh = new string(key.AsSpan());
+                Assert.Equal(i * 7, dict.Entry(fresh).ToOccupied().Remove());
+                Assert.True(dict.Entry(fresh).IsVacant);
+            }
+            else if (i % 5 == 0)
+            {
+                var padded = $"<{key}>";
+                Assert.Equal((key, i * 7), lookup.Entry(padded.AsSpan(1, key.Length)).ToOccupied().RemoveEntry());
+                Assert.True(lookup.Entry(padded.AsSpan(1, key.Length)).IsVacant);
+            }
+        }
+
+        for (var i = 0; i < count; i++)
+        {
+            var key = $"chain_key_{i}";
+            var expectedPresent = i % 3 != 0 && i % 5 != 0;
+            Assert.Equal(expectedPresent, dict.ContainsKey(key));
+            Assert.Equal(expectedPresent, dict.Entry(new string(key.AsSpan())).IsOccupied);
+            Assert.Equal(expectedPresent, lookup.Entry(key.AsSpan()).IsOccupied);
+        }
+    }
+
+    [Fact]
+    public void OccupiedRemove_AfterClear_ThrowsKeyNotFoundWithoutCorruptingDictionary()
+    {
+        var d1 = new Dictionary<string, int>(StringComparer.Ordinal) { ["a"] = 1, ["b"] = 2 };
+        var occ1 = d1.Entry("a").ToOccupied();
+        d1.Clear();
+        Assert.Throws<KeyNotFoundException>(() => occ1.Remove());
+        Assert.Empty(d1);
+
+        var d2 = new Dictionary<string, int>(StringComparer.Ordinal) { ["a"] = 1, ["b"] = 2 };
+        Assert.Throws<KeyNotFoundException>(() =>
+        {
+            var lookup = d2.GetAlternateLookup<ReadOnlySpan<char>>();
+            var altOcc = lookup.Entry("a".AsSpan()).ToOccupied();
+            d2.Clear();
+            altOcc.Remove();
+        });
+        Assert.Empty(d2);
+    }
+
     private sealed class Mod10Comparer : IEqualityComparer<int>
     {
         public static readonly Mod10Comparer Instance = new();

@@ -104,14 +104,21 @@ public static class DictionaryExtensions
         ReadOnlySpan<char> key)
     {
         var comparer = DictionaryAccess<string, TValue>.GetComparer(dictionary);
-        if (!ReferenceEquals(comparer, StringSpanComparerCache.Ordinal) &&
-            !ReferenceEquals(comparer, StringSpanComparerCache.Default) &&
-            !ReferenceEquals(comparer, StringSpanComparerCache.OrdinalIgnoreCase))
+        if (StringSpanComparerCache.UseFastOrdinalHash &&
+            (ReferenceEquals(comparer, StringSpanComparerCache.Ordinal) ||
+             ReferenceEquals(comparer, StringSpanComparerCache.Default)))
+        {
+            return new AlternateEntry<string, TValue, ReadOnlySpan<char>>(dictionary, key, knownOrdinalStringSpan: true);
+        }
+
+        if (!ReferenceEquals(comparer, StringSpanComparerCache.OrdinalIgnoreCase) &&
+            !ReferenceEquals(comparer, StringSpanComparerCache.Ordinal) &&
+            !ReferenceEquals(comparer, StringSpanComparerCache.Default))
         {
             ValidateSpanLookup(dictionary);
         }
 
-        return new AlternateEntry<string, TValue, ReadOnlySpan<char>>(dictionary, key);
+        return new AlternateEntry<string, TValue, ReadOnlySpan<char>>(dictionary, key, knownOrdinalStringSpan: false);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

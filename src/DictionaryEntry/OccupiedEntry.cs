@@ -90,7 +90,8 @@ public readonly struct OccupiedEntry<TKey, TValue> where TKey : notnull
     {
         DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-        if (DictionaryAccess<TKey, TValue>.GetOccupiedStamp(_dictionary) == _stamp && _entryIndex >= 0)
+        if (DictionaryAccess<TKey, TValue>.GetOccupiedStamp(_dictionary) == _stamp &&
+            (uint)_entryIndex < (uint)DictionaryAccess<TKey, TValue>.GetCount(_dictionary))
         {
             DictionaryAccess<TKey, TValue>.WriteOccupiedValue(_dictionary, _entryIndex, newValue);
             return newValue;
@@ -120,7 +121,8 @@ public readonly struct OccupiedEntry<TKey, TValue> where TKey : notnull
     {
         DictionaryThrowHelper.ThrowIfDefault(_dictionary);
 
-        if (DictionaryAccess<TKey, TValue>.GetOccupiedStamp(_dictionary) == _stamp && _entryIndex >= 0)
+        if (DictionaryAccess<TKey, TValue>.GetOccupiedStamp(_dictionary) == _stamp &&
+            (uint)_entryIndex < (uint)DictionaryAccess<TKey, TValue>.GetCount(_dictionary))
         {
             return DictionaryAccess<TKey, TValue>.RemoveOccupied(_dictionary, _entryIndex, _prevOrBucket, out _);
         }
