@@ -554,6 +554,34 @@ public class DictionaryInternalsTests
     }
 
     [Fact]
+    public void ToOccupiedRemove_OnEntryHeldAcrossResize_RemovesKeyWithoutCorruptingBuckets()
+    {
+        var grown = new Dictionary<int, int>(3) { [4] = 40 };
+        var heldAcrossGrowth = grown.Entry(4);
+        grown.EnsureCapacity(11);
+        AssertRemovedCleanly(grown, heldAcrossGrowth.ToOccupied(), 4);
+
+        var trimmed = new Dictionary<int, int>(1000) { [997] = 40 };
+        var heldAcrossTrim = trimmed.Entry(997);
+        trimmed.TrimExcess();
+        AssertRemovedCleanly(trimmed, heldAcrossTrim.ToOccupied(), 997);
+
+        static void AssertRemovedCleanly(Dictionary<int, int> dict, OccupiedEntry<int, int> occupied, int key)
+        {
+            Assert.Equal(40, occupied.Remove());
+            Assert.False(dict.ContainsKey(key));
+
+            for (var i = 0; i < 50; i++)
+            {
+                dict[i] = i;
+            }
+
+            Assert.Equal(Enumerable.Range(0, 50), dict.Keys.Order());
+            Assert.All(Enumerable.Range(0, 50), i => Assert.Equal(i, dict[i]));
+        }
+    }
+
+    [Fact]
     public void OccupiedRemove_AfterClear_ThrowsKeyNotFoundWithoutCorruptingDictionary()
     {
         var d1 = new Dictionary<string, int>(StringComparer.Ordinal) { ["a"] = 1, ["b"] = 2 };

@@ -404,16 +404,15 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
 
         if (prevOrBucket < 0)
         {
-            if (typeof(TKey).IsValueType)
+            int[] buckets = GetBuckets(dictionary)!;
+            uint bucketIndex = (uint)~prevOrBucket;
+            if (bucketIndex >= (uint)buckets.Length || buckets[bucketIndex] != entryIndex + 1)
             {
-                int[] buckets = GetBuckets(dictionary)!;
-                uint bucketIndex = GetBucketIndex(dictionary, buckets, target.hashCode);
-                Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(buckets), (nint)bucketIndex) = next + 1;
+                // The dictionary was resized between the lookup and the creation of the occupied entry.
+                bucketIndex = GetBucketIndex(dictionary, buckets, target.hashCode);
             }
-            else
-            {
-                Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(GetBuckets(dictionary)!), (nint)(uint)~prevOrBucket) = next + 1;
-            }
+
+            Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(buckets), (nint)bucketIndex) = next + 1;
         }
         else
         {
@@ -485,7 +484,7 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
             RawEntry[] entries = GetEntries(dictionary)!;
             if ((uint)i < (uint)entries.Length)
             {
-                int last = -1;
+                int last = ~(int)bucketIndex;
                 uint collisionCount = 0;
                 do
                 {
@@ -523,7 +522,7 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
             RawEntry[] entries = GetEntries(dictionary)!;
             if ((uint)i < (uint)entries.Length)
             {
-                int prev = typeof(TKey).IsValueType ? -1 : ~(int)bucketIndex;
+                int prev = ~(int)bucketIndex;
                 uint collisionCount = 0;
                 do
                 {
@@ -761,7 +760,7 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
         RawEntry[] entries = GetEntries(dictionary)!;
         if ((uint)i < (uint)entries.Length)
         {
-            int prev = typeof(TKey).IsValueType ? -1 : ~(int)bucketIndex;
+            int prev = ~(int)bucketIndex;
             uint collisionCount = 0;
             do
             {
@@ -944,7 +943,7 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
         RawEntry[] entries = GetEntries(dictionary)!;
         if ((uint)i < (uint)entries.Length)
         {
-            int prev = typeof(TKey).IsValueType ? -1 : ~(int)bucketIndex;
+            int prev = ~(int)bucketIndex;
             uint collisionCount = 0;
             do
             {
@@ -1030,7 +1029,7 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
         RawEntry[] entries = GetEntries(dictionary)!;
         if ((uint)i < (uint)entries.Length)
         {
-            int prev = typeof(TKey).IsValueType ? -1 : ~(int)bucketIndex;
+            int prev = ~(int)bucketIndex;
             uint collisionCount = 0;
             do
             {
