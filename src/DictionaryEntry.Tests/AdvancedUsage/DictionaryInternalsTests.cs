@@ -354,6 +354,90 @@ public class DictionaryInternalsTests
     }
 
     [Fact]
+    public void OrdinalIgnoreCaseEntries_AgreeWithBclAcrossLengthsCasingUnicodeAndLookalikes()
+    {
+        var keys = new List<string> { "", "a", "ab", "abc", "abcd", "a\0b", "\0", "k", "\u212A", "ß", "é", "abcé", "abcdé" };
+
+        // ASCII pairs that differ only in bit 0x20 but are different keys, at each position the hash treats specially.
+        foreach (var pair in new[] { "[{", "]}", "@`", "^~", "\\|", "\0 " })
+        {
+            for (var prefix = 0; prefix < 5; prefix++)
+            {
+                keys.Add(new string('x', prefix) + pair[0]);
+                keys.Add(new string('x', prefix) + pair[1]);
+            }
+        }
+
+        var rng = new Random(42);
+        for (var len = 1; len <= 40; len++)
+        {
+            var chars = new char[len];
+            for (var j = 0; j < len; j++)
+            {
+                chars[j] = (char)rng.Next(32, 127);
+            }
+
+            keys.Add(new string(chars));
+            chars[rng.Next(len)] = (char)rng.Next(0x0370, 0x0400);
+            keys.Add(new string(chars));
+        }
+
+        var viaEntry = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var viaSpan = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var viaBcl = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < keys.Count; i++)
+        {
+            viaEntry.Entry(keys[i]).OrInsert(i);
+            viaSpan.Entry($"Z{keys[i]}W".AsSpan(1, keys[i].Length)).OrInsert(i);
+            viaBcl.TryAdd(keys[i], i);
+        }
+
+        Assert.Equal(viaBcl, viaEntry);
+        Assert.Equal(viaBcl, viaSpan);
+
+        foreach (var key in keys)
+        {
+            foreach (var probe in new[] { key, new string(key.AsSpan()), key.ToUpperInvariant(), key.ToLowerInvariant(), key + "x" })
+            {
+                var expected = viaBcl.TryGetValue(probe, out var value) ? value : -1;
+                Assert.Equal(expected, viaEntry.TryGetValue(probe, out value) ? value : -1);
+                Assert.Equal(expected, viaBcl.Entry(probe).Match(o => o.Value, _ => -1));
+                Assert.Equal(expected, viaBcl.Entry($"Z{probe}W".AsSpan(1, probe.Length)).Match(o => o.Value, _ => -1));
+            }
+        }
+    }
+
+    [Fact]
+    public void OrdinalIgnoreCaseCollisions_Exceeding100Threshold_PreserveAllEntries()
+    {
+        // Swapping 0x20 in non-letters keeps the case-insensitive hash equal while the keys stay distinct.
+        var keys = Enumerable.Range(0, 256)
+            .Select(i => string.Concat(Enumerable.Range(0, 8).Select(bit => (i >> bit & 1) == 0 ? '[' : '{')))
+            .ToArray();
+
+        var dict = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < keys.Length; i++)
+        {
+            if ((i & 1) == 0)
+            {
+                dict.Entry(keys[i]).OrInsert(i);
+            }
+            else
+            {
+                dict.Entry(keys[i].AsSpan()).OrInsert(i);
+            }
+        }
+
+        Assert.Equal(keys.Length, dict.Count);
+        for (var i = 0; i < keys.Length; i++)
+        {
+            Assert.Equal(i, dict[keys[i]]);
+            Assert.Equal(i, dict.Entry(new string(keys[i].AsSpan())).ValueRef);
+            Assert.Equal(i, dict.Entry(keys[i].AsSpan()).ValueRef);
+        }
+    }
+
+    [Fact]
     public void OrdinalStringAndSpan_MultiEntryBucketChains_HandleFreshStringsAndRemovalCorrectly()
     {
         // High load factor forces many multi-entry hash bucket chains to exercise FindStringOrdinalChain
