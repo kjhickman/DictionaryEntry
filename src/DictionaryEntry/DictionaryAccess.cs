@@ -1217,46 +1217,45 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
         InsertWithKnownHashSlow(dictionary, key, hashCode) = value;
     }
 
+    // Growth is a separate call so that reusing a freed slot needs no stack frame.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static ref TValue InsertWithKnownHashSlow(
         Dictionary<TKey, TValue> dictionary,
         TKey key,
         uint hashCode)
     {
-        RawEntry[] entries = GetEntries(dictionary)!;
-        int index;
-        ref int freeCount = ref GetFreeCount(dictionary);
-        if (freeCount > 0)
+        int freeCount = GetFreeCount(dictionary);
+        if (freeCount == 0)
         {
-            index = GetFreeList(dictionary);
-            GetFreeList(dictionary) = DictionaryAccess.StartOfFreeList - entries[index].next;
-            freeCount--;
+            return ref ResizeAndInsert(dictionary, key, hashCode);
         }
-        else
-        {
-            int count = GetCount(dictionary);
-            if (count == entries.Length)
-            {
-                Resize(dictionary);
-                entries = GetEntries(dictionary)!;
-            }
 
-            index = count;
-            GetCount(dictionary) = count + 1;
-        }
+        int index = GetFreeList(dictionary);
+        ref RawEntry entry = ref GetEntries(dictionary)![index];
+        GetFreeList(dictionary) = DictionaryAccess.StartOfFreeList - entry.next;
+        GetFreeCount(dictionary) = freeCount - 1;
 
         int[] buckets = GetBuckets(dictionary)!;
         uint bucketIndex = GetBucketIndex(dictionary, buckets, hashCode);
         ref int bucket = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(buckets), (nint)bucketIndex);
-        ref RawEntry entry = ref entries[index];
         entry.hashCode = hashCode;
         entry.next = bucket - 1;
-        entry.key = key;
         entry.value = default!;
         bucket = index + 1;
         GetVersion(dictionary)++;
+        entry.key = key;
 
         return ref entry.value;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static ref TValue ResizeAndInsert(
+        Dictionary<TKey, TValue> dictionary,
+        TKey key,
+        uint hashCode)
+    {
+        Resize(dictionary);
+        return ref InsertWithKnownHash(dictionary, key, hashCode, GetVersion(dictionary), DictionaryAccess.UnknownIndex);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
