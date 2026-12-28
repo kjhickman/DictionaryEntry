@@ -117,24 +117,6 @@ internal static class StringSpanComparerCache
 
     public static readonly bool UseFastOrdinalHash = VerifyFastOrdinalHash();
 
-    public static readonly bool FreeCountAndVersionAdjacent = CheckFreeCountAndVersionAdjacent();
-
-    private static bool CheckFreeCountAndVersionAdjacent()
-    {
-        var intDict = new Dictionary<int, int>();
-        var strIntDict = new Dictionary<string, int>();
-        var strStrDict = new Dictionary<string, string>();
-        return Unsafe.ByteOffset(
-                   ref Unsafe.As<int, byte>(ref DictionaryAccess<int, int>.GetFreeCount(intDict)),
-                   ref Unsafe.As<int, byte>(ref DictionaryAccess<int, int>.GetVersion(intDict))) == sizeof(int) &&
-               Unsafe.ByteOffset(
-                   ref Unsafe.As<int, byte>(ref DictionaryAccess<string, int>.GetFreeCount(strIntDict)),
-                   ref Unsafe.As<int, byte>(ref DictionaryAccess<string, int>.GetVersion(strIntDict))) == sizeof(int) &&
-               Unsafe.ByteOffset(
-                   ref Unsafe.As<int, byte>(ref DictionaryAccess<string, string>.GetFreeCount(strStrDict)),
-                   ref Unsafe.As<int, byte>(ref DictionaryAccess<string, string>.GetVersion(strStrDict))) == sizeof(int);
-    }
-
     private static bool VerifyFastOrdinalHash()
     {
         if (!BitConverter.IsLittleEndian ||
@@ -253,16 +235,18 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
         Unsafe.As<RawDictionary>(dictionary)._entries;
 
     /// <summary>
-    /// Captures <c>(_freeCount, _version)</c> in a single 64-bit load when the two fields are adjacent.
+    /// Captures <c>(_freeCount, _version)</c>.
     /// Paired with a <c>(uint)entryIndex &lt; (uint)_count</c> check at mutation time, any structural change
     /// (insert/resize/trim increments <c>_version</c>, <c>Remove</c> increments <c>_freeCount</c>,
     /// and <c>Clear</c> resets <c>_count</c> to <c>0</c>) invalidates the cached slot.
     /// </summary>
+    /// <remarks>
+    /// Do not merge the two reads into one 64-bit load. Inserts and removes write these fields as 32-bit stores,
+    /// which the CPU cannot forward to a wider load, so the next entry after a mutation would stall.
+    /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ulong GetOccupiedStamp(Dictionary<TKey, TValue> dictionary) =>
-        StringSpanComparerCache.FreeCountAndVersionAdjacent
-            ? Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<int, byte>(ref GetFreeCount(dictionary)))
-            : ((ulong)(uint)GetVersion(dictionary) << 32) | (uint)GetFreeCount(dictionary);
+        ((ulong)(uint)GetVersion(dictionary) << 32) | (uint)GetFreeCount(dictionary);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void WriteOccupiedValue(Dictionary<TKey, TValue> dictionary, int entryIndex, TValue newValue) =>
