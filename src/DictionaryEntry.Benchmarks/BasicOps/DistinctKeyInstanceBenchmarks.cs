@@ -2,10 +2,7 @@ using BenchmarkDotNet.Attributes;
 
 namespace DictionaryEntry.Benchmarks.BasicOps;
 
-/// <summary>
-/// Probes with keys that are equal to the stored keys but are not the same instances, as parsed or deserialized keys are.
-/// </summary>
-public class KeyShapeBenchmarks : StringIntBenchmarkBase
+public class DistinctKeyInstanceBenchmarks : StringIntBenchmarkBase
 {
     private Dictionary<string, int> _ignoreCaseDictionary = null!;
     private string[] _equalKeys = null!;

@@ -373,7 +373,6 @@ public class DictionaryInternalsTests
     [InlineData(28, 24)]
     public void OrdinalKeys_WithEqualHashAndLength_StayDistinct(int length, int windowStart)
     {
-        // Each pair of keys has the same hash and differs only inside a window of up to four chars.
         var pairs = FindHashCollisions(length, windowStart);
         Assert.NotEmpty(pairs);
 
@@ -391,7 +390,7 @@ public class DictionaryInternalsTests
 
     private static List<(string First, string Second)> FindHashCollisions(int length, int windowStart)
     {
-        const int sampleCount = 250_000; // About seven 32-bit collisions are expected.
+        const int sampleCount = 250_000;
         var comparer = GetInternalComparer(new Dictionary<string, int>());
         var rng = new Random(42);
         var chars = Enumerable.Repeat('k', length).ToArray();
@@ -425,8 +424,8 @@ public class DictionaryInternalsTests
     {
         var keys = new List<string> { "", "a", "ab", "abc", "abcd", "a\0b", "\0", "k", "\u212A", "ß", "é", "abcé", "abcdé" };
 
-        // ASCII pairs that differ only in bit 0x20 but are different keys, at each position the hash treats specially.
-        foreach (var pair in new[] { "[{", "]}", "@`", "^~", "\\|", "\0 " })
+        string[] nonLettersDifferingOnlyInCaseBit = ["[{", "]}", "@`", "^~", "\\|", "\0 "];
+        foreach (var pair in nonLettersDifferingOnlyInCaseBit)
         {
             for (var prefix = 0; prefix < 5; prefix++)
             {

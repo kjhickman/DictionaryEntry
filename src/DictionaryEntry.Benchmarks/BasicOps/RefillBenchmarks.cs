@@ -2,9 +2,6 @@ using BenchmarkDotNet.Attributes;
 
 namespace DictionaryEntry.Benchmarks.BasicOps;
 
-/// <summary>
-/// Removes every key and inserts it again, so each insert reuses a freed slot, as a cache with eviction does.
-/// </summary>
 public class RefillBenchmarks : IntIntBenchmarkBase
 {
     private static void RemoveTraditional(Dictionary<int, int> dict, int key)
