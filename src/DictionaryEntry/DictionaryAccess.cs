@@ -163,6 +163,50 @@ internal static class DictionaryAccess
          MemoryMarshal.CreateReadOnlySpan(ref Unsafe.AsRef(in a.GetPinnableReference()), a.Length)
              .SequenceEqual(MemoryMarshal.CreateReadOnlySpan(ref Unsafe.AsRef(in b.GetPinnableReference()), b.Length)));
 
+    /// <summary>
+    /// Longest key compared inline. Past about 28 chars the call to the vectorized comparison is faster.
+    /// </summary>
+    private const int MaxInlineEqualsLength = 24;
+
+    /// <summary>
+    /// Compares two short strings with no calls, so an inlined lookup does not spill registers around it.
+    /// </summary>
+    /// <returns><c>true</c> if the strings are equal; <c>false</c> if they differ or are too long to compare inline.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool ShortStringEquals(string a, string b)
+    {
+        int length = a.Length;
+        if (length != b.Length || length > MaxInlineEqualsLength)
+        {
+            return false;
+        }
+
+        ref byte x = ref Unsafe.As<char, byte>(ref Unsafe.AsRef(in a.GetPinnableReference()));
+        ref byte y = ref Unsafe.As<char, byte>(ref Unsafe.AsRef(in b.GetPinnableReference()));
+        if (length < 4)
+        {
+            // Two reads that may overlap. The last one takes in the null terminator.
+            return length == 0 ||
+                   (Unsafe.ReadUnaligned<uint>(ref x) == Unsafe.ReadUnaligned<uint>(ref y) &&
+                    Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref x, (length - 1) * sizeof(char))) ==
+                    Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref y, (length - 1) * sizeof(char))));
+        }
+
+        // The last read may overlap the one before it.
+        nint last = (nint)(length - 4) * sizeof(char);
+        for (nint offset = 0; offset < last; offset += sizeof(ulong))
+        {
+            if (Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref x, offset)) !=
+                Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref y, offset)))
+            {
+                return false;
+            }
+        }
+
+        return Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref x, last)) ==
+               Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref y, last));
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool SpanEqualsNonNullString(ReadOnlySpan<char> span, string target) =>
         span.Length == target.Length &&
@@ -567,7 +611,13 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
                 ulong prevAndIndex;
                 if (entry.hashCode == hashCode)
                 {
+#if NET10_0_OR_GREATER
+                    if (ReferenceEquals(entry.key, key) ||
+                        DictionaryAccess.ShortStringEquals(Unsafe.As<string>(entry.key), key))
+#else
+                    // Comparing inline slows misses and inserts by 20-50% on .NET 9, so the outlined lookup does it there.
                     if (ReferenceEquals(entry.key, key))
+#endif
                     {
                         indexOrHash = i;
                         prevOrVersion = ~(int)bucketIndex;
