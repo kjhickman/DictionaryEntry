@@ -91,6 +91,71 @@ internal static class DictionaryAccess
         return hash1 + (hash2 * 1566083941);
     }
 
+    /// <summary>
+    /// Computes the hash <c>Dictionary</c> uses for <see cref="StringComparer.OrdinalIgnoreCase"/> keys.
+    /// </summary>
+    /// <returns><c>false</c> if <paramref name="key"/> has a non-ASCII character, which only the BCL can case-fold.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool TryGetFastOrdinalIgnoreCaseHashCode(ReadOnlySpan<char> key, out uint hashCode)
+    {
+        const uint LowercaseBits = 0x0020_0020;
+        const uint NonAsciiBits = 0xFF80_FF80;
+
+        uint hash1 = (5381 << 16) + 5381;
+        uint hash2 = hash1;
+
+        ref byte ptr = ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(key));
+        int length = key.Length;
+
+        while (length >= 4)
+        {
+            uint p0 = Unsafe.ReadUnaligned<uint>(ref ptr);
+            uint p1 = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref ptr, sizeof(uint)));
+            if (((p0 | p1) & NonAsciiBits) != 0)
+            {
+                hashCode = 0;
+                return false;
+            }
+
+            length -= 4;
+            hash1 = (BitOperations.RotateLeft(hash1, 5) + hash1) ^ (p0 | LowercaseBits);
+            hash2 = (BitOperations.RotateLeft(hash2, 5) + hash2) ^ (p1 | LowercaseBits);
+            ptr = ref Unsafe.Add(ref ptr, sizeof(ulong));
+        }
+
+        uint seen = 0;
+        if (length > 0)
+        {
+            uint tail;
+            if (length == 1)
+            {
+                tail = key[^1];
+            }
+            else
+            {
+                tail = Unsafe.ReadUnaligned<uint>(ref ptr);
+                if (length == 3)
+                {
+                    seen = tail;
+                    hash1 = (BitOperations.RotateLeft(hash1, 5) + hash1) ^ (tail | LowercaseBits);
+                    tail = key[^1];
+                }
+            }
+
+            seen |= tail;
+            hash2 = (BitOperations.RotateLeft(hash2, 5) + hash2) ^ (tail | LowercaseBits);
+        }
+
+        hashCode = hash1 + (hash2 * 1566083941);
+        return (seen & NonAsciiBits) == 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool SpanEqualsOrdinalIgnoreCase(ReadOnlySpan<char> span, string target) =>
+        span.Length == target.Length &&
+        (Unsafe.AreSame(ref MemoryMarshal.GetReference(span), ref Unsafe.AsRef(in target.GetPinnableReference())) ||
+         span.Equals(target, StringComparison.OrdinalIgnoreCase));
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool StringEqualsNonNull(string a, string b) =>
         ReferenceEquals(a, b) ||
@@ -115,7 +180,34 @@ internal static class StringSpanComparerCache
     public static readonly IEqualityComparer<string>? OrdinalIgnoreCase =
         DictionaryAccess<string, byte>.GetComparer(new Dictionary<string, byte>(StringComparer.OrdinalIgnoreCase));
 
+    public static readonly IAlternateEqualityComparer<ReadOnlySpan<char>, string>? OrdinalIgnoreCaseSpan =
+        OrdinalIgnoreCase as IAlternateEqualityComparer<ReadOnlySpan<char>, string>;
+
     public static readonly bool UseFastOrdinalHash = VerifyFastOrdinalHash();
+
+    public static readonly bool UseFastOrdinalIgnoreCaseHash = VerifyFastOrdinalIgnoreCaseHash();
+
+    private static bool VerifyFastOrdinalIgnoreCaseHash()
+    {
+        if (!BitConverter.IsLittleEndian || OrdinalIgnoreCase is null || OrdinalIgnoreCaseSpan is null)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<string> samples =
+            ["", "a", "aB", "AbC", "abCD", "[\\]^_`", "Content-Length", "a\0B", "{key_255}", "header_KEY_255"];
+
+        foreach (var sample in samples)
+        {
+            if (!DictionaryAccess.TryGetFastOrdinalIgnoreCaseHashCode(sample, out uint actual) ||
+                actual != (uint)OrdinalIgnoreCase.GetHashCode(sample))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static bool VerifyFastOrdinalHash()
     {
@@ -562,11 +654,56 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
+    private static SlowFindResult FindStringOrdinalIgnoreCase(Dictionary<TKey, TValue> dictionary, ReadOnlySpan<char> key)
+    {
+        if (!DictionaryAccess.TryGetFastOrdinalIgnoreCaseHashCode(key, out uint hashCode))
+        {
+            hashCode = (uint)StringSpanComparerCache.OrdinalIgnoreCaseSpan!.GetHashCode(key);
+        }
+
+        int[] buckets = GetBuckets(dictionary)!;
+        uint bucketIndex = GetBucketIndex(dictionary, buckets, hashCode);
+        int i = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(buckets), (nint)bucketIndex) - 1;
+        RawEntry[] entries = GetEntries(dictionary)!;
+        int prev = ~(int)bucketIndex;
+        uint collisionCount = 0;
+        while ((uint)i < (uint)entries.Length)
+        {
+            ref RawEntry entry = ref entries[i];
+            if (entry.hashCode == hashCode &&
+                DictionaryAccess.SpanEqualsOrdinalIgnoreCase(key, Unsafe.As<string>(entry.key)))
+            {
+                return new SlowFindResult(ref entry.value, ((ulong)(uint)prev << 32) | (uint)i);
+            }
+
+            prev = i;
+            i = entry.next;
+            collisionCount++;
+            if (collisionCount > (uint)entries.Length)
+            {
+                DictionaryThrowHelper.ThrowConcurrentOperations();
+            }
+        }
+
+        int version = collisionCount > DictionaryAccess.HashCollisionThreshold
+            ? ForceBclFallbackVersion(dictionary)
+            : GetVersion(dictionary);
+        return new SlowFindResult(ref Unsafe.NullRef<TValue>(), ((ulong)(uint)version << 32) | hashCode);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static SlowFindResult FindValueWithComparer(
         Dictionary<TKey, TValue> dictionary,
         TKey key,
         IEqualityComparer<TKey> comparer)
     {
+        if (!typeof(TKey).IsValueType &&
+            StringSpanComparerCache.UseFastOrdinalIgnoreCaseHash &&
+            ReferenceEquals(comparer, StringSpanComparerCache.OrdinalIgnoreCase))
+        {
+            return FindStringOrdinalIgnoreCase(dictionary, Unsafe.As<string>(key));
+        }
+
         uint hashCode = (uint)comparer.GetHashCode(key);
         int[] buckets = GetBuckets(dictionary)!;
         uint bucketIndex = GetBucketIndex(dictionary, buckets, hashCode);
@@ -826,6 +963,13 @@ internal static class DictionaryAccess<TKey, TValue> where TKey : notnull
             return new SlowFindResult(
                 ref Unsafe.NullRef<TValue>(),
                 (ulong)(uint)ForceBclFallbackVersion(dictionary) << 32);
+        }
+
+        if (typeof(TAlternateKey) == typeof(ReadOnlySpan<char>) &&
+            StringSpanComparerCache.UseFastOrdinalIgnoreCaseHash &&
+            ReferenceEquals(GetComparer(dictionary), StringSpanComparerCache.OrdinalIgnoreCase))
+        {
+            return FindStringOrdinalIgnoreCase(dictionary, Unsafe.As<TAlternateKey, ReadOnlySpan<char>>(ref key));
         }
 
         var comparer = Unsafe.As<IAlternateEqualityComparer<TAlternateKey, TKey>>(GetComparer(dictionary)!);
