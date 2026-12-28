@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace DictionaryEntry.Tests.AdvancedUsage;
 
 public class DictionaryInternalsTests
@@ -352,6 +354,71 @@ public class DictionaryInternalsTests
             Assert.Equal(expected, ordinalDict.Entry(span).ValueRef);
         }
     }
+
+    [Theory]
+    [InlineData(3, 0)]
+    [InlineData(4, 0)]
+    [InlineData(5, 1)]
+    [InlineData(7, 0)]
+    [InlineData(7, 4)]
+    [InlineData(8, 0)]
+    [InlineData(8, 4)]
+    [InlineData(16, 0)]
+    [InlineData(16, 8)]
+    [InlineData(23, 20)]
+    [InlineData(24, 0)]
+    [InlineData(24, 12)]
+    [InlineData(24, 20)]
+    [InlineData(25, 0)]
+    [InlineData(28, 24)]
+    public void OrdinalKeys_WithEqualHashAndLength_StayDistinct(int length, int windowStart)
+    {
+        // Each pair of keys has the same hash and differs only inside a window of up to four chars.
+        var pairs = FindHashCollisions(length, windowStart);
+        Assert.NotEmpty(pairs);
+
+        foreach (var (first, second) in pairs)
+        {
+            var dict = new Dictionary<string, int> { [first] = 1 };
+            Assert.True(dict.Entry(second).IsVacant);
+            Assert.True(dict.Entry(second.AsSpan()).IsVacant);
+
+            dict.Entry(second).OrInsert(2);
+            Assert.Equal(1, dict.Entry(new string(first.AsSpan())).ValueRef);
+            Assert.Equal(2, dict.Entry(new string(second.AsSpan())).ValueRef);
+        }
+    }
+
+    private static List<(string First, string Second)> FindHashCollisions(int length, int windowStart)
+    {
+        const int sampleCount = 250_000; // About seven 32-bit collisions are expected.
+        var comparer = GetInternalComparer(new Dictionary<string, int>());
+        var rng = new Random(42);
+        var chars = Enumerable.Repeat('k', length).ToArray();
+        var window = chars.AsSpan(windowStart, Math.Min(4, length - windowStart));
+        var seen = new Dictionary<int, string>(sampleCount);
+        var pairs = new List<(string, string)>();
+        for (var i = 0; i < sampleCount; i++)
+        {
+            foreach (ref var c in window)
+            {
+                c = (char)rng.Next(1, char.MaxValue);
+            }
+
+            var key = new string(chars);
+            if (!seen.TryAdd(comparer.GetHashCode(key), key) && seen[comparer.GetHashCode(key)] != key)
+            {
+                pairs.Add((seen[comparer.GetHashCode(key)], key));
+            }
+        }
+
+        return pairs;
+    }
+
+    private static IEqualityComparer<string> GetInternalComparer(Dictionary<string, int> dictionary) =>
+        (IEqualityComparer<string>)typeof(Dictionary<string, int>)
+            .GetField("_comparer", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(dictionary)!;
 
     [Fact]
     public void OrdinalIgnoreCaseEntries_AgreeWithBclAcrossLengthsCasingUnicodeAndLookalikes()
